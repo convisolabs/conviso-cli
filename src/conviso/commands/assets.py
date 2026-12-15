@@ -8,6 +8,7 @@ Now standardized with core/output_manager for unified output formats.
 
 import typer
 import time
+from pathlib import Path
 from typing import Optional
 from conviso.core.notifier import info, success, error, summary, warning, timed_summary
 from conviso.core.validators import validate_choice, validate_csv_choices
@@ -403,4 +404,157 @@ def delete_assets(
     summary(f"Summary: {success_count} deleted, {len(errors)} failed.")
     if errors:
         error(f"Failed asset IDs: {', '.join(map(str, errors))}")
+        raise typer.Exit(code=1)
+
+
+# ---------------------- ADD TEAMS COMMAND ---------------------- #
+def _parse_ids(value: str, option_name: str) -> list[str]:
+    """Parse a comma-separated ID option, keeping input order and removing duplicates."""
+    parsed = []
+    for item in value.split(","):
+        identifier = item.strip()
+        if identifier and identifier not in parsed:
+            parsed.append(identifier)
+    if not parsed:
+        raise ValueError(f"Provide at least one ID in {option_name}.")
+    return parsed
+
+
+def _load_asset_ids(path: str) -> list[str]:
+    """Load asset IDs from a text file with one ID per line."""
+    asset_file = Path(path)
+    if not asset_file.is_file():
+        raise ValueError(f"Asset IDs file not found: {path}")
+
+    parsed = []
+    for line in asset_file.read_text(encoding="utf-8").splitlines():
+        identifier = line.strip()
+        if identifier and not identifier.startswith("#") and identifier not in parsed:
+            parsed.append(identifier)
+    if not parsed:
+        raise ValueError(f"No asset IDs found in {path}.")
+    return parsed
+
+
+def _list_all_asset_ids(company_id: int) -> list[str]:
+    query = """
+    query AssetIds($companyId: ID!, $limit: Int, $page: Int) {
+      assets(companyId: $companyId, limit: $limit, page: $page) {
+        collection { id }
+        metadata { totalPages }
+      }
+    }
+    """
+    page = 1
+    asset_ids = []
+    while True:
+        data = graphql_request(query, {"companyId": str(company_id), "limit": 100, "page": page})
+        assets = data.get("assets") or {}
+        asset_ids.extend(str(asset["id"]) for asset in assets.get("collection") or [] if asset.get("id"))
+        total_pages = (assets.get("metadata") or {}).get("totalPages")
+        if not total_pages or page >= total_pages:
+            return asset_ids
+        page += 1
+
+
+@app.command("add-teams")
+def add_asset_teams(
+    company_id: int = typer.Option(..., "--company-id", "-c", help="Company ID."),
+    team_ids: str = typer.Option(..., "--team-ids", "-t", help="Comma-separated team IDs to add."),
+    asset_ids: Optional[str] = typer.Option(None, "--asset-ids", "-a", help="Comma-separated asset IDs."),
+    asset_ids_file: Optional[str] = typer.Option(None, "--asset-ids-file", help="Text file with one asset ID per line."),
+    all_assets: bool = typer.Option(False, "--all-assets", help="Add teams to every asset in the company."),
+    preview_only: bool = typer.Option(False, "--preview-only", help="Show planned changes without applying them."),
+    force: bool = typer.Option(False, "--force", help="Apply changes without confirmation."),
+):
+    """Add one or more teams to assets without removing their existing teams."""
+    selection_count = sum(bool(value) for value in (asset_ids, asset_ids_file, all_assets))
+    if selection_count != 1:
+        error("Use exactly one of --asset-ids, --asset-ids-file, or --all-assets.")
+        raise typer.Exit(code=1)
+
+    try:
+        requested_team_ids = _parse_ids(team_ids, "--team-ids")
+        if asset_ids:
+            selected_asset_ids = _parse_ids(asset_ids, "--asset-ids")
+        elif asset_ids_file:
+            selected_asset_ids = _load_asset_ids(asset_ids_file)
+        else:
+            info(f"Loading all assets for company {company_id}...")
+            selected_asset_ids = _list_all_asset_ids(company_id)
+    except Exception as exc:
+        error(str(exc))
+        raise typer.Exit(code=1)
+
+    if not selected_asset_ids:
+        info("No assets found. Nothing to update.")
+        raise typer.Exit()
+
+    asset_query = """
+    query AssetTeams($id: ID!) {
+      asset(id: $id) {
+        id
+        name
+        company { id }
+        assignedTeams { id }
+      }
+    }
+    """
+    planned_changes = []
+    failures = []
+    info(f"Preparing team association for {len(selected_asset_ids)} asset(s)...")
+    for asset_id in selected_asset_ids:
+        try:
+            data = graphql_request(asset_query, {"id": asset_id}, log_request=False)
+            asset = data.get("asset") or {}
+            if not asset:
+                raise ValueError("asset not found")
+            asset_company_id = ((asset.get("company") or {}).get("id"))
+            if str(asset_company_id) != str(company_id):
+                raise ValueError(f"belongs to company {asset_company_id}, not {company_id}")
+
+            existing_team_ids = [str(team["id"]) for team in asset.get("assignedTeams") or [] if team.get("id")]
+            final_team_ids = existing_team_ids + [team_id for team_id in requested_team_ids if team_id not in existing_team_ids]
+            added_team_ids = [team_id for team_id in requested_team_ids if team_id not in existing_team_ids]
+            planned_changes.append((asset_id, asset.get("name") or "-", final_team_ids, added_team_ids))
+        except Exception as exc:
+            failures.append((asset_id, str(exc)))
+
+    for asset_id, name, _, added_team_ids in planned_changes:
+        action = f"add {', '.join(added_team_ids)}" if added_team_ids else "already associated"
+        typer.echo(f"ℹ️  [dry-run] Asset {asset_id} ({name}): {action}")
+    for asset_id, reason in failures:
+        warning(f"[dry-run] Asset {asset_id}: {reason}")
+
+    if failures:
+        error("Dry-run found errors. No changes were applied.")
+        raise typer.Exit(code=1)
+    changes = [change for change in planned_changes if change[3]]
+    if preview_only:
+        info(f"Preview complete: {len(changes)} asset(s) would be updated.")
+        raise typer.Exit()
+    if not changes:
+        info("All requested teams are already associated. Nothing to update.")
+        raise typer.Exit()
+    if not force and not typer.confirm(f"Add the requested teams to {len(changes)} asset(s)?", default=False):
+        info("Aborted. No changes applied.")
+        raise typer.Exit()
+
+    mutation = """
+    mutation UpdateAssetTeams($input: UpdateAssetInput!) {
+      updateAsset(input: $input) { asset { id name } }
+    }
+    """
+    updated = []
+    for asset_id, name, final_team_ids, _ in changes:
+        try:
+            graphql_request(mutation, {"input": {"id": asset_id, "companyId": company_id, "teamIds": final_team_ids}})
+            updated.append(asset_id)
+            success(f"Teams added to asset {asset_id} - {name}")
+        except Exception as exc:
+            failures.append((asset_id, str(exc)))
+            error(f"Could not update asset {asset_id} - {name}: {exc}")
+
+    summary(f"Summary: {len(updated)} updated, {len(failures)} failed, {len(planned_changes) - len(changes)} already associated.")
+    if failures:
         raise typer.Exit(code=1)
