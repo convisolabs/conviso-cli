@@ -411,6 +411,19 @@ def _fetch_all_failing_pages(
 # Local-rules gate flow
 # ---------------------------------------------------------------------------
 
+def _require_severities(data: dict) -> List[dict]:
+    """Return issuesStats severities; missing stats are an error, not zero vulnerabilities."""
+    severities = (data.get("issuesStats") or {}).get("severities")
+    if severities is None:
+        error(
+            "The API returned no result for issuesStats. "
+            "Ensure the company and asset IDs are correct and the API key can access them.\n"
+            "This is a technical error, NOT a gate policy failure."
+        )
+        raise typer.Exit(code=1)
+    return severities
+
+
 def _run_local_rules_gate(
     asset_id: int,
     company_id: int,
@@ -491,7 +504,7 @@ def _run_local_rules_gate(
                 )
                 raise typer.Exit(code=1)
 
-            severities = (data.get("issuesStats") or {}).get("severities") or []
+            severities = _require_severities(data)
             for item in severities:
                 sev_value = (item.get("value") or "").upper()
                 if sev_value == severity.upper() and sev_value not in seen:
@@ -517,7 +530,7 @@ def _run_local_rules_gate(
             )
             raise typer.Exit(code=1)
 
-        all_issues = (data.get("issuesStats") or {}).get("severities") or []
+        all_issues = _require_severities(data)
 
     # Ensure every severity has a default count of 0 if not returned by the API
     # (avoids KeyError in validate_rules when the API skips severities with 0 vulns)

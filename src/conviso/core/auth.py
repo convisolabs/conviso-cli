@@ -26,27 +26,15 @@ def get_api_key() -> Optional[str]:
     """
     Get API key from (in order of priority):
     1. CONVISO_API_KEY environment variable
-    2. .env file in current directory
-    3. ~/.config/conviso/credentials file
+    2. ~/.config/conviso/credentials file
+
+    A .env file in the working directory is deliberately not read: it may come
+    from an untrusted checkout and must not choose the account the CLI uses.
     """
     # Check environment variable first
     api_key = os.getenv("CONVISO_API_KEY")
     if api_key:
         return api_key
-
-    # Check .env file in current directory
-    env_file = Path.cwd() / ".env"
-    if env_file.exists():
-        try:
-            with open(env_file) as f:
-                for line in f:
-                    line = line.strip()
-                    if line.startswith("CONVISO_API_KEY="):
-                        api_key = line.split("=", 1)[1].strip('"\'')
-                        if api_key:
-                            return api_key
-        except Exception:
-            pass
 
     # Check stored credentials
     creds_file = get_credentials_file()

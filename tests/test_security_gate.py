@@ -559,6 +559,18 @@ class TestLocalRulesGateFlow:
         # critical + high = 2 severities with max_days_to_fix → 2 API calls
         assert mock_gql.call_count == 2
 
+    @pytest.mark.parametrize("rules_yaml", [VALID_RULES_YAML, VALID_RULES_WITH_SLA_YAML])
+    @pytest.mark.parametrize("response", [{}, {"issuesStats": None}, {"issuesStats": {"severities": None}}])
+    @patch("conviso.commands.security_gate.graphql_request")
+    def test_local_gate_null_stats_raises_exit_1_not_pass(self, mock_gql, response, rules_yaml, tmp_path):
+        """Missing stats (e.g. an inaccessible company) must not count as zero vulnerabilities."""
+        mock_gql.return_value = response
+        rules_file = tmp_path / "rules.yml"
+        rules_file.write_text(rules_yaml, encoding="utf-8")
+        with pytest.raises(typer.Exit) as exc_info:
+            _run_local_rules_gate(asset_id=42, company_id=1, rules_file=rules_file, output=None)
+        assert exc_info.value.exit_code == 1
+
     @patch("conviso.commands.security_gate.graphql_request")
     def test_local_gate_without_sla_calls_api_once(self, mock_gql, tmp_path):
         """Without max_days_to_fix, a single issuesStats call should suffice."""

@@ -16,7 +16,7 @@ Thanks for your interest in contributing! Below is a quick guide to help you get
    ```
    pip install -r requirements.txt  # if present
    ```
-3. Create a `.env` with `CONVISO_API_KEY=<your-key>` (and optionally `CONVISO_API_TIMEOUT=30`).
+3. Authenticate with `cvs auth login`, or `export CONVISO_API_KEY=<your-key>` in your shell. Options such as `CONVISO_API_TIMEOUT=30` are also read from the shell environment. `.env` files are not read.
 
 ## Running
 - CLI entrypoint:
