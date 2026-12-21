@@ -3,17 +3,12 @@ import os
 import requests
 import time
 import json
-from dotenv import load_dotenv
 import conviso.core.logger as logger
 from conviso.core.auth import get_api_key
 
-cwd_env = os.path.join(os.getcwd(), ".env")
-
-if os.path.exists(cwd_env):
-    load_dotenv(cwd_env, override=True)
-else:
-    load_dotenv()
-
+# Never load .env into the process environment: the working directory may be an
+# untrusted checkout, and its .env could set HTTPS_PROXY, REQUESTS_CA_BUNDLE or HOME.
+# get_api_key() reads only CONVISO_API_KEY from it.
 API_URL = "https://api.convisoappsec.com/graphql"
 API_KEY = get_api_key()
 DEFAULT_TIMEOUT = float(os.getenv("CONVISO_API_TIMEOUT", "30"))

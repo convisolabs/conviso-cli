@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 from typing import Optional
 
+from dotenv import dotenv_values
+
 
 def get_config_dir() -> Path:
     """Get the Conviso config directory, creating it if necessary."""
@@ -38,13 +40,10 @@ def get_api_key() -> Optional[str]:
     env_file = Path.cwd() / ".env"
     if env_file.exists():
         try:
-            with open(env_file) as f:
-                for line in f:
-                    line = line.strip()
-                    if line.startswith("CONVISO_API_KEY="):
-                        api_key = line.split("=", 1)[1].strip('"\'')
-                        if api_key:
-                            return api_key
+            # Parse only; the file is untrusted and must not reach os.environ.
+            api_key = dotenv_values(env_file, interpolate=False).get("CONVISO_API_KEY")
+            if api_key:
+                return api_key
         except Exception:
             pass
 
