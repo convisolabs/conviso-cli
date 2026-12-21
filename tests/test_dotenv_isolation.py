@@ -3,8 +3,7 @@ Regression tests: a `.env` file in the working directory is untrusted input.
 
 In CI the working directory is usually a checkout of the code under review, so
 its `.env` must never change the process environment (proxy, CA bundle, HOME,
-CONVISO_* options). It may only supply CONVISO_API_KEY, and only when the
-environment variable is not set.
+CONVISO_* options) nor supply the API key.
 
 Each case runs in a subprocess because the original flaw happened at import time.
 """
@@ -100,17 +99,15 @@ def test_environment_api_key_wins_over_dotenv(probe):
     assert result["api_key"] == "pipeline-key"
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        "CONVISO_API_KEY=dotenv-key",
-        'CONVISO_API_KEY="dotenv-key"',
-        "export CONVISO_API_KEY=dotenv-key",
-        "CONVISO_API_KEY = dotenv-key  # comment",
-    ],
-)
-def test_dotenv_api_key_still_works_as_fallback(probe, line):
-    assert probe(line + "\n")["api_key"] == "dotenv-key"
+def test_stored_credentials_win_over_dotenv(probe):
+    config = probe.home / ".config" / "conviso"
+    config.mkdir(parents=True)
+    (config / "credentials").write_text(json.dumps({"api_key": "stored-key"}), encoding="utf-8")
+    assert probe("CONVISO_API_KEY=dotenv-key\n")["api_key"] == "stored-key"
+
+
+def test_dotenv_api_key_is_ignored_when_nothing_else_is_configured(probe):
+    assert probe("CONVISO_API_KEY=dotenv-key\n")["api_key"] is None
 
 
 def test_pipeline_proxy_and_ca_are_still_honoured(probe):

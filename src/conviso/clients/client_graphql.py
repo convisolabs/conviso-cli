@@ -6,9 +6,8 @@ import json
 import conviso.core.logger as logger
 from conviso.core.auth import get_api_key
 
-# Never load .env into the process environment: the working directory may be an
-# untrusted checkout, and its .env could set HTTPS_PROXY, REQUESTS_CA_BUNDLE or HOME.
-# get_api_key() reads only CONVISO_API_KEY from it.
+# Never load .env from the working directory: it may be an untrusted checkout, and
+# its .env could set HTTPS_PROXY, REQUESTS_CA_BUNDLE, HOME or CONVISO_API_KEY.
 API_URL = "https://api.convisoappsec.com/graphql"
 API_KEY = get_api_key()
 DEFAULT_TIMEOUT = float(os.getenv("CONVISO_API_TIMEOUT", "30"))
